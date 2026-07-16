@@ -1,0 +1,167 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>色覚 シミュレーター & パレット チェック</title>
+<script src="https://cdn.tailwindcss.com"></script>
+</head>
+<body class="bg-gray-950 text-white min-h-screen flex flex-col items-center p-4">
+<h1 class="text-2xl font-bold mt-4 mb-1">色覚 シミュレーター & パレット チェック</h1>
+<p class="text-gray-400 text-sm mb-4">色覚特性シミュレーションとWCAGコントラスト判定</p>
+
+<div class="w-full max-w-2xl">
+  <div class="mb-4">
+    <label class="text-sm text-gray-300 mb-2 block">カラーパレット（最大8色・HEX入力）</label>
+    <div id="colorInputs" class="grid grid-cols-4 gap-2 mb-2"></div>
+    <div class="flex gap-2">
+      <button id="addColorBtn" class="bg-blue-700 hover:bg-blue-600 px-3 py-1 rounded text-sm" aria-label="色を追加">+ 色を追加</button>
+      <button id="clearBtn" class="bg-gray-700 hover:bg-gray-600 px-3 py-1 rounded text-sm" aria-label="全てリセット">リセット</button>
+    </div>
+  </div>
+
+  <div class="flex flex-wrap gap-2 mb-4">
+    <span class="text-sm text-gray-400">シミュレーション:</span>
+    <button class="sim-btn active bg-blue-600 px-3 py-1 rounded text-xs" data-sim="normal" aria-label="通常視覚">通常</button>
+    <button class="sim-btn bg-gray-700 px-3 py-1 rounded text-xs" data-sim="protanopia" aria-label="P型（第一色盲）">P型（赤弱）</button>
+    <button class="sim-btn bg-gray-700 px-3 py-1 rounded text-xs" data-sim="deuteranopia" aria-label="D型（第二色盲）">D型（緑弱）</button>
+    <button class="sim-btn bg-gray-700 px-3 py-1 rounded text-xs" data-sim="tritanopia" aria-label="T型（第三色盲）">T型（青弱）</button>
+    <button class="sim-btn bg-gray-700 px-3 py-1 rounded text-xs" data-sim="achromatopsia" aria-label="全色盲">全色盲</button>
+  </div>
+
+  <div id="paletteDisplay" class="mb-6"></div>
+
+  <div>
+    <h2 class="text-sm font-bold text-gray-300 mb-2">コントラスト比チェック（白背景 / 黒背景）</h2>
+    <div id="contrastTable" class="overflow-x-auto"></div>
+  </div>
+</div>
+
+<script>
+let colors = ['#3b82f6','#ef4444','#22c55e','#f59e0b'];
+let currentSim = 'normal';
+
+// Color blindness simulation matrices
+const simMatrices = {
+  normal: [[1,0,0],[0,1,0],[0,0,1]],
+  protanopia: [[0.152,1.053,-0.205],[0.115,0.786,0.099],[-0.004,-0.048,1.052]],
+  deuteranopia: [[0.367,0.861,-0.228],[0.280,0.673,0.047],[-0.012,0.043,0.969]],
+  tritanopia: [[1.256,-0.077,-0.208],[0.033,0.929,0.038],[-0.030,0.230,0.800]],
+  achromatopsia: [[0.299,0.587,0.114],[0.299,0.587,0.114],[0.299,0.587,0.114]],
+};
+
+function hexToRgb(hex) {
+  const r = parseInt(hex.slice(1,3),16);
+  const g = parseInt(hex.slice(3,5),16);
+  const b = parseInt(hex.slice(5,7),16);
+  return [r, g, b];
+}
+
+function rgbToHex(r,g,b) {
+  return '#' + [r,g,b].map(v => Math.max(0,Math.min(255,Math.round(v))).toString(16).padStart(2,'0')).join('');
+}
+
+function simulateColor(hex, sim) {
+  const [r,g,b] = hexToRgb(hex);
+  const m = simMatrices[sim];
+  const nr = m[0][0]*r + m[0][1]*g + m[0][2]*b;
+  const ng = m[1][0]*r + m[1][1]*g + m[1][2]*b;
+  const nb = m[2][0]*r + m[2][1]*g + m[2][2]*b;
+  return rgbToHex(nr, ng, nb);
+}
+
+function relativeLuminance(hex) {
+  const [r,g,b] = hexToRgb(hex).map(v => {
+    const c = v / 255;
+    return c <= 0.03928 ? c / 12.92 : Math.pow((c + 0.055) / 1.055, 2.4);
+  });
+  return 0.2126 * r + 0.7152 * g + 0.0722 * b;
+}
+
+function contrastRatio(hex1, hex2) {
+  const l1 = relativeLuminance(hex1), l2 = relativeLuminance(hex2);
+  const lighter = Math.max(l1, l2), darker = Math.min(l1, l2);
+  return (lighter + 0.05) / (darker + 0.05);
+}
+
+function render() {
+  // Color inputs
+  const inputArea = document.getElementById('colorInputs');
+  inputArea.innerHTML = '';
+  colors.forEach((c, i) => {
+    const wrap = document.createElement('div');
+    wrap.className = 'flex items-center gap-1';
+    const picker = document.createElement('input');
+    picker.type = 'color';
+    picker.value = c;
+    picker.className = 'w-8 h-8 rounded cursor-pointer';
+    picker.setAttribute('aria-label', `色${i+1}のカラーピッカー`);
+    picker.addEventListener('input', e => { colors[i] = e.target.value; hexIn.value = e.target.value; render(); });
+    const hexIn = document.createElement('input');
+    hexIn.type = 'text';
+    hexIn.value = c;
+    hexIn.maxLength = 7;
+    hexIn.className = 'bg-gray-800 w-20 px-1 py-0.5 rounded text-xs font-mono';
+    hexIn.setAttribute('aria-label', `色${i+1} HEX入力`);
+    hexIn.addEventListener('change', e => {
+      if (/^#[0-9a-fA-F]{6}$/.test(e.target.value)) { colors[i] = e.target.value; picker.value = e.target.value; render(); }
+    });
+    const del = document.createElement('button');
+    del.textContent = '×';
+    del.className = 'text-red-400 hover:text-red-200 text-xs';
+    del.setAttribute('aria-label', `色${i+1}を削除`);
+    del.addEventListener('click', () => { colors.splice(i, 1); render(); });
+    wrap.appendChild(picker); wrap.appendChild(hexIn); wrap.appendChild(del);
+    inputArea.appendChild(wrap);
+  });
+
+  // Palette display
+  const display = document.getElementById('paletteDisplay');
+  display.innerHTML = '<div class="flex gap-3 flex-wrap">' +
+    colors.map(c => {
+      const sim = simulateColor(c, currentSim);
+      return `<div class="text-center">
+        <div class="w-16 h-16 rounded-lg mb-1 border border-gray-600" style="background:${sim}"></div>
+        <div class="text-xs text-gray-400 font-mono">${c}</div>
+        ${currentSim !== 'normal' ? `<div class="text-xs text-blue-300 font-mono">${sim}</div>` : ''}
+      </div>`;
+    }).join('') + '</div>';
+
+  // Contrast table
+  const whiteContrast = colors.map(c => ({ hex: c, ratio: contrastRatio(c, '#ffffff').toFixed(2) }));
+  const blackContrast = colors.map(c => ({ hex: c, ratio: contrastRatio(c, '#000000').toFixed(2) }));
+
+  document.getElementById('contrastTable').innerHTML = `<table class="w-full text-xs">
+    <thead><tr class="bg-gray-800 text-gray-300"><th class="p-2 text-left">色</th><th class="p-2">白背景</th><th class="p-2">AA(4.5:1)</th><th class="p-2">AAA(7:1)</th><th class="p-2">黒背景</th><th class="p-2">AA</th><th class="p-2">AAA</th></tr></thead>
+    <tbody>${colors.map(c => {
+      const w = contrastRatio(c, '#ffffff'), b = contrastRatio(c, '#000000');
+      const badge = (v, thresh) => v >= thresh ? '<span class="text-green-400">✓</span>' : '<span class="text-red-400">✗</span>';
+      return `<tr class="border-t border-gray-800">
+        <td class="p-2 flex items-center gap-2"><div class="w-4 h-4 rounded" style="background:${c}"></div>${c}</td>
+        <td class="p-2 text-center font-mono">${w.toFixed(2)}</td>
+        <td class="p-2 text-center">${badge(w,4.5)}</td><td class="p-2 text-center">${badge(w,7)}</td>
+        <td class="p-2 text-center font-mono">${b.toFixed(2)}</td>
+        <td class="p-2 text-center">${badge(b,4.5)}</td><td class="p-2 text-center">${badge(b,7)}</td>
+      </tr>`;
+    }).join('')}</tbody>
+  </table>`;
+}
+
+document.getElementById('addColorBtn').addEventListener('click', () => {
+  if (colors.length < 8) { colors.push('#' + Math.floor(Math.random()*0xffffff).toString(16).padStart(6,'0')); render(); }
+});
+document.getElementById('clearBtn').addEventListener('click', () => { colors = ['#3b82f6','#ef4444','#22c55e','#f59e0b']; render(); });
+
+document.querySelectorAll('.sim-btn').forEach(btn => {
+  btn.addEventListener('click', () => {
+    currentSim = btn.dataset.sim;
+    document.querySelectorAll('.sim-btn').forEach(b => b.className = 'sim-btn bg-gray-700 px-3 py-1 rounded text-xs');
+    btn.className = 'sim-btn active bg-blue-600 px-3 py-1 rounded text-xs';
+    render();
+  });
+});
+
+render();
+</script>
+</body>
+</html>
